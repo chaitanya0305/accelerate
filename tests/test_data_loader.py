@@ -517,6 +517,32 @@ class DataLoaderTester(AccelerateTestCase):
         self.check_iterable_dataset_shards(dataset, seed, batch_size=4, drop_last=False, split_batches=True)
         self.check_iterable_dataset_shards(dataset, seed, batch_size=4, drop_last=True, split_batches=True)
 
+    def test_iterable_dataset_shard_len_matches_iteration(self):
+        for num_samples, batch_size, num_processes in [(10, 4, 2), (12, 4, 2), (24, 8, 4)]:
+            for split_batches in [False, True]:
+                for drop_last in [False, True]:
+                    for process_index in range(num_processes):
+                        shard = IterableDatasetShard(
+                            SimpleIterableDataset(num_samples),
+                            batch_size=batch_size,
+                            drop_last=drop_last,
+                            num_processes=num_processes,
+                            process_index=process_index,
+                            split_batches=split_batches,
+                        )
+                        shard.set_epoch(0)
+                        assert len(shard) == len(list(shard)), (
+                            f"{num_samples=} {batch_size=} {num_processes=} {split_batches=} {drop_last=}"
+                        )
+
+        # The length of the prepared dataloader must match the number of batches it yields.
+        for drop_last in [False, True]:
+            dataloader = DataLoader(SimpleIterableDataset(24), batch_size=8, drop_last=drop_last)
+            dataloader = prepare_data_loader(
+                dataloader, num_processes=4, process_index=0, split_batches=True, put_on_device=False
+            )
+            assert len(dataloader) == len(list(dataloader)) == 3
+
     def test_iterable_dataset_using_none_batch_size(self):
         dataset = SimpleIterableDataset(100)
         dataloader = DataLoader(dataset, batch_size=None)

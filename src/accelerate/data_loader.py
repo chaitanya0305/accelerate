@@ -323,10 +323,13 @@ class IterableDatasetShard(IterableDataset):
 
     def __len__(self):
         # We will just raise the downstream error if the underlying dataset is not sized
+        # Same batch sizes as in `__iter__`: with `split_batches`, `batch_size` is the full batch shared by all processes
+        real_batch_size = self.batch_size if self.split_batches else (self.batch_size * self.num_processes)
+        process_batch_size = (self.batch_size // self.num_processes) if self.split_batches else self.batch_size
         if self.drop_last:
-            return (len(self.dataset) // (self.batch_size * self.num_processes)) * self.batch_size
+            return (len(self.dataset) // real_batch_size) * process_batch_size
         else:
-            return math.ceil(len(self.dataset) / (self.batch_size * self.num_processes)) * self.batch_size
+            return math.ceil(len(self.dataset) / real_batch_size) * process_batch_size
 
     def __iter__(self):
         if (
