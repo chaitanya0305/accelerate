@@ -325,6 +325,14 @@ class ModelingUtilsTester(unittest.TestCase):
         assert model._non_persistent_buffers_set == set()
         assert "mask" in model.state_dict()
 
+    def test_named_module_tensors_recurse_removes_qualified_non_persistent_buffers(self):
+        model = RootWithCollidingBufferName()
+
+        # Only the submodule's "mask" is non-persistent: the root's persistent "mask" must be kept.
+        names = [name for name, _ in named_module_tensors(model, recurse=True, remove_non_persistent=True)]
+        assert names == ["mask"]
+        assert get_non_persistent_buffers(model, recurse=True, fqns=True) == {"sub.mask"}
+
     def test_find_tied_parameters(self):
         model = sequential_model(4)
         assert find_tied_parameters(model) == []

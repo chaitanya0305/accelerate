@@ -243,6 +243,22 @@ class BigModelingTester(unittest.TestCase):
         output = model(x)
         torch.testing.assert_close(expected, output.cpu(), atol=ATOL, rtol=RTOL)
 
+    def test_cpu_offload_preload_module_with_non_persistent_buffers(self):
+        # The preloaded module owns non-persistent buffers in its submodules (`linear1.bias`, `linear2.bias`).
+        model = ModelForTestNonPersistentBuffers()
+        x = torch.randn(2, 3)
+        expected = model(x)
+
+        device = torch.device(torch_device)
+        cpu_offload(
+            model,
+            execution_device=device,
+            offload_buffers=True,
+            preload_module_classes=["ModelForTestNonPersistentBuffers"],
+        )
+        output = model(x)
+        torch.testing.assert_close(expected, output.cpu(), atol=ATOL, rtol=RTOL)
+
     @slow
     @require_non_cpu
     def test_cpu_offload_gpt2(self):
