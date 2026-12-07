@@ -66,6 +66,17 @@ class RandomIterableDataset(IterableDataset):
             stop = random.random() < self.p_stop
 
 
+class RangeIterableDataset(IterableDataset):
+    def __init__(self, num_samples):
+        self.num_samples = num_samples
+
+    def __iter__(self):
+        yield from range(self.num_samples)
+
+    def __len__(self):
+        return self.num_samples
+
+
 class SimpleIterableDataset(IterableDataset):
     def __init__(self, num_samples=1000):
         self.num_samples = num_samples
@@ -516,6 +527,30 @@ class DataLoaderTester(AccelerateTestCase):
         self.check_iterable_dataset_shards(dataset, seed, batch_size=4, drop_last=True, split_batches=False)
         self.check_iterable_dataset_shards(dataset, seed, batch_size=4, drop_last=False, split_batches=True)
         self.check_iterable_dataset_shards(dataset, seed, batch_size=4, drop_last=True, split_batches=True)
+
+    @parameterized.expand([(False,), (True,)])
+    def test_iterable_dataset_shard_remainder_drops_duplicated_samples(self, split_batches):
+        # 10 samples, batch size 4 on 2 processes: the last batch is completed with samples from the beginning.
+        # `remainder` (used by `gather_for_metrics`) must allow dropping them, like for a map-style dataset.
+        num_processes = 2
+        batches_per_process = []
+        for process_index in range(num_processes):
+            dataloader = prepare_data_loader(
+                DataLoader(RangeIterableDataset(10), batch_size=4),
+                num_processes=num_processes,
+                process_index=process_index,
+                split_batches=split_batches,
+                put_on_device=False,
+            )
+            assert dataloader.total_batch_size == (4 if split_batches else 8)
+            assert dataloader.total_dataset_length == 10
+            batches_per_process.append(list(dataloader))
+            assert dataloader.remainder == 2
+
+        # Emulate `gather_for_metrics`: concatenate the processes' batches and truncate the last one to `remainder`.
+        gathered = [torch.cat(batches) for batches in zip(*batches_per_process)]
+        gathered[-1] = gathered[-1][:2]
+        assert sorted(torch.cat(gathered).tolist()) == list(range(10))
 
     def test_iterable_dataset_using_none_batch_size(self):
         dataset = SimpleIterableDataset(100)
