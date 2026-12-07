@@ -1063,6 +1063,18 @@ def calculate_maximum_sizes(model: torch.nn.Module):
     return total_size, largest_layer
 
 
+def _get_direct_tensors_and_children(module: nn.Module) -> list[tuple[str, Union[nn.Module, torch.Tensor]]]:
+    """
+    Returns the direct parameters, children and direct buffers of `module`, in the order used when splitting a module
+    while computing a device map. Buffers must be included, otherwise they are left without a device.
+    """
+    return (
+        list(module.named_parameters(recurse=False))
+        + list(module.named_children())
+        + list(module.named_buffers(recurse=False))
+    )
+
+
 def _init_infer_auto_device_map(
     model: nn.Module,
     max_memory: Optional[dict[Union[int, str], Union[int, str]]] = None,
@@ -1111,11 +1123,7 @@ def _init_infer_auto_device_map(
         )
 
     # Direct submodules and parameters
-    modules_to_treat = (
-        list(model.named_parameters(recurse=False))
-        + list(model.named_children())
-        + list(model.named_buffers(recurse=False))
-    )
+    modules_to_treat = _get_direct_tensors_and_children(model)
 
     return (
         devices,
@@ -1243,7 +1251,7 @@ def fallback_allocate(
             continue
 
         # split is possible, add the children to the list of modules to search
-        modules_children = list(module.named_parameters(recurse=False)) + modules_children
+        modules_children = _get_direct_tensors_and_children(module)
         modules_to_search = [(f"{name}.{n}", v) for n, v in modules_children] + modules_to_search
 
     if not module_found:
@@ -1258,9 +1266,7 @@ def fallback_allocate(
         if parent_name in current_names:
             parent_module_idx = current_names.index(parent_name)
             _, parent_module = modules[parent_module_idx]
-            module_children = list(parent_module.named_parameters(recurse=False)) + list(
-                parent_module.named_children()
-            )
+            module_children = _get_direct_tensors_and_children(parent_module)
             modules = (
                 modules[:parent_module_idx]
                 + [(f"{parent_name}.{n}", v) for n, v in module_children]
@@ -1459,7 +1465,7 @@ def infer_auto_device_map(
 
                 if verbose:
                     print(f"Splitting {tied_module_name}.")
-                tied_module_children = list(tied_module.named_parameters(recurse=False)) + tied_module_children
+                tied_module_children = _get_direct_tensors_and_children(tied_module)
                 tied_module_children = [(f"{tied_module_name}.{n}", v) for n, v in tied_module_children]
                 tied_module_index = [i for i, (n, _) in enumerate(modules_to_treat) if n == tied_module_name][0]
 
@@ -1507,7 +1513,7 @@ def infer_auto_device_map(
                 # -> split, we replace the module studied by its children + parameters
                 if verbose:
                     print(f"Splitting {name}.")
-                modules_children = list(module.named_parameters(recurse=False)) + modules_children
+                modules_children = _get_direct_tensors_and_children(module)
                 modules_to_treat = [(f"{name}.{n}", v) for n, v in modules_children] + modules_to_treat
                 # Update the max layer size.
                 max_layer_size, max_layer_names = get_max_layer_size(
@@ -1591,8 +1597,10 @@ def check_device_map(model: nn.Module, device_map: dict[str, Union[int, str, tor
         model (`torch.nn.Module`): The model to check the device map against.
         device_map (`Dict[str, Union[int, str, torch.device]]`): The device map to check.
     """
-    all_module_names = dict(model.named_modules())
-    invalid_keys = [k for k in device_map if k != "" and k not in all_module_names]
+    # `infer_auto_device_map` can assign single parameters and buffers when it splits a module, so those are valid keys
+    valid_keys = set(dict(model.named_modules()))
+    valid_keys.update(name for name, _ in named_module_tensors(model, recurse=True))
+    invalid_keys = [k for k in device_map if k != "" and k not in valid_keys]
 
     if invalid_keys:
         warnings.warn(

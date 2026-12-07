@@ -685,6 +685,23 @@ class ModelingUtilsTester(unittest.TestCase):
         )
         assert device_map == {"0": 0, "1": 1, "2": 1}
 
+    def test_infer_auto_device_map_split_module_keeps_direct_buffers(self):
+        # `model.0` owns a persistent buffer directly and has to be split: the buffer must still get a device.
+        model = nn.Sequential(ModelForTest(), ModelForTest())
+        model[0].register_buffer("direct_buffer", torch.ones(4))
+        device_map = infer_auto_device_map(model, max_memory={0: 300, 1: 400})
+
+        assert device_map == {
+            "0.linear1": 0,
+            "0.batchnorm": 0,
+            "0.linear2": 1,
+            "0.direct_buffer": 1,
+            "1": 1,
+        }
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            check_device_map(model, device_map)
+
     def test_infer_auto_device_map_with_tied_weights(self):
         model = nn.Sequential(
             OrderedDict([("layer1", ModelForTest()), ("layer2", ModelForTest()), ("layer3", ModelForTest())])
